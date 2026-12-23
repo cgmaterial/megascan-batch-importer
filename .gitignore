@@ -11,3 +11,8 @@ env.set
 *.idea/
 *.idea/*
 .idea/workspace.xml
+
+# Local project notes and distribution packages
+/AGENTS.md
+/PLAN.md
+/dist/
