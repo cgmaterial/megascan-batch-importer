@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "megascan_batch_importer"
-version = "2.0.0"
+version = "2.1.0"
 name = "Megascan Batch Importer"
 tagline = "Batch import megascan assets to blender and mark as assets"
 maintainer = "CGMaterial"

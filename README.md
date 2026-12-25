@@ -103,14 +103,16 @@ When several downloads are available for one listing, the importer prefers FBX a
 | FBX model | Mesh objects with materials, applied rotation and scale for static meshes, and individual previews |
 | Multi-part FBX | Individual mesh assets. The parts keep their relative placement in the generated file |
 | Plant | One mesh level per variation, with shared materials where applicable. Billboard textures are excluded |
-| Surface | A material asset with a flat preview. The preview plane stays in the generated file |
+| Surface | A material asset with a sphere preview. The preview plane stays in the generated file |
 | Decal | A plane asset with opacity, shadows disabled and physical dimensions from metadata where available |
 
 **FBX is the only supported mesh format.** Texture-only surfaces and decals do not need an FBX. The importer checks ZIP contents before extraction and skips recognized unsupported models such as glTF, GLB, OBJ and USD. In mixed packages it looks for supported members and avoids treating an unsupported model's textures as standalone materials.
 
 Materials are built from available maps, including base color, ambient occlusion, roughness, metallic, specular, normals, displacement, opacity and translucency. The importer can use packed ORM channels and inverted gloss when appropriate. Plant leaves use a separate translucency and opacity setup when both maps are present.
 
-Quixel metadata helps distinguish surfaces, decals and plants. When a texture set has opacity but no reliable type information, it may be kept as a masked material. If displacement strength cannot be established, the displacement node stays editable with scale set to zero.
+Quixel metadata helps distinguish surfaces, decals and plants. For both ZIP and Launcher imports, standalone texture sets without an asset type become decals if they include an opacity map and materials otherwise. This can also classify untyped masked materials and atlases as decals.
+
+Meshes and standalone surfaces with a height map use **Displacement and Bump**. When the importer cannot verify the displacement scale from metadata, it uses an editable scale of 0.01 and midlevel of 0.5.
 
 ## Settings
 

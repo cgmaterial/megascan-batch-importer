@@ -4,7 +4,7 @@ import bpy
 from .discovery import calibration
 
 
-def build(task, maps, warn):
+def build(task, maps):
     mat = bpy.data.materials.new('Mat_' + task.name)
     mat.use_nodes = True
     tree = mat.node_tree
@@ -105,15 +105,12 @@ def build(task, maps, warn):
 
     if 'height' in maps and task.kind in ('mesh', 'surface'):
         scale, bias = calibration(task.meta, maps['height'])
-        displacement = node('Displacement', 380, -700, 'Displacement' if scale else 'Unverified height')
+        displacement = node('Displacement', 380, -700, 'Displacement')
         displacement.inputs['Scale'].default_value = scale
         displacement.inputs['Midlevel'].default_value = bias
         link(scalar('height'), displacement.inputs['Height'])
         link(displacement.outputs[0], output.inputs['Displacement'])
-        if scale:
-            mat.displacement_method = 'BOTH'
-        else:
-            warn(f'{task.name}: displacement scale left at zero')
+        mat.displacement_method = 'BOTH'
 
     surface = shader.outputs[0]
     alpha = scalar('alpha') if 'alpha' in maps else None

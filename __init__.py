@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Megascan Batch Importer",
     "author": "CGMaterial",
-    "version": (2, 0, 0),
+    "version": (2, 1, 0),
     "blender": (5, 2, 0),
     "location": "View3D > N-Panel > Import Megascans",
     "description": "Batch import megascan assets to blender and mark as assets",
@@ -20,7 +20,7 @@ import traceback
 from collections import deque
 from pathlib import Path
 
-from . import catalogs, discovery, launcher, materials, storage
+from . import catalogs, discovery, launcher, materials, storage, thumbnails
 
 
 def file_stamp(path):
@@ -99,115 +99,12 @@ def clear_scene_data():
             bpy.data.collections.remove(col)
 
 
-def render_custom_thumbnail(id_block, target_obj, save_path, is_material=False):
-    """Isolates target asset and performs a high-speed optimized preview render snapshot."""
-    scene = bpy.context.scene
-    eevee = getattr(scene, "eevee", None)
-
-    orig_settings = {
-        "engine": scene.render.engine, "res_x": scene.render.resolution_x, "res_y": scene.render.resolution_y,
-        "percentage": scene.render.resolution_percentage, "format": scene.render.image_settings.file_format,
-        "filepath": scene.render.filepath, "camera": scene.camera, "transparent": scene.render.film_transparent,
-        "world": scene.world,
-        "passes": {key: getattr(scene.render, key) for key in ('use_compositing', 'use_sequencer')
-                   if hasattr(scene.render, key)},
-        "raytracing": getattr(eevee, "use_raytracing", False), "gtao": getattr(eevee, "use_gtao", False),
-        "samples": getattr(eevee, "render_samples", getattr(eevee, "taa_render_samples", 64))
-    }
-
-    cam = track_empty = temp_world = None
-    hidden_objects = []
-    try:
-        scene.render.engine = 'BLENDER_EEVEE'
-        scene.render.resolution_x, scene.render.resolution_y = 256, 256
-        scene.render.resolution_percentage = 100
-        scene.render.image_settings.file_format = 'PNG'
-        scene.render.film_transparent = True
-        for key in orig_settings["passes"]:
-            setattr(scene.render, key, False)
-
-        if eevee:
-            if hasattr(eevee, "use_raytracing"): eevee.use_raytracing = False
-            if hasattr(eevee, "use_gtao"): eevee.use_gtao = False
-            if hasattr(eevee, "render_samples"):
-                eevee.render_samples = 1
-            elif hasattr(eevee, "taa_render_samples"):
-                eevee.taa_render_samples = 1
-
-        temp_world = bpy.data.worlds.new("Temp_Thumbnail_World")
-        scene.world = temp_world
-        temp_world.use_nodes = True
-        bg_node = temp_world.node_tree.nodes.get('Background')
-        if bg_node:
-            bg_node.inputs['Color'].default_value = (1.0, 1.0, 1.0, 1.0)
-            bg_node.inputs['Strength'].default_value = 1.2
-
-        for o in scene.objects:
-            if o != target_obj and not o.hide_render:
-                hidden_objects.append((o, o.hide_viewport))
-                o.hide_render, o.hide_viewport = True, True
-
-        bbox_corners = [target_obj.matrix_world @ mathutils.Vector(corner) for corner in target_obj.bound_box]
-        center = sum(bbox_corners, mathutils.Vector()) / 8.0
-        max_dim = max(target_obj.dimensions) or 1.0
-
-        bpy.ops.object.camera_add()
-        cam = bpy.context.active_object
-        scene.camera = cam
-
-        if is_material:
-            cam.location = center + mathutils.Vector((0.0, 0.0, max_dim * 1.1))
-            cam.rotation_euler = (0.0, 0.0, 0.0)
-        else:
-            cam.location = center + mathutils.Vector((max_dim * 1.2, -max_dim * 1.2, max_dim * 0.8))
-            track_empty = bpy.data.objects.new("TrackTarget", None)
-            scene.collection.objects.link(track_empty)
-            track_empty.location = center
-            track_constraint = cam.constraints.new(type='TRACK_TO')
-            track_constraint.target, track_constraint.track_axis, track_constraint.up_axis = track_empty, 'TRACK_NEGATIVE_Z', 'UP_Y'
-
-        bpy.context.view_layer.update()
-        scene.render.filepath = save_path
-        if 'FINISHED' not in bpy.ops.render.render(write_still=True) or not os.path.isfile(save_path):
-            raise RuntimeError("Preview render did not produce an image")
-
-        with bpy.context.temp_override(id=id_block):
-            if 'FINISHED' not in bpy.ops.ed.lib_id_load_custom_preview(filepath=save_path):
-                raise RuntimeError("Preview could not be assigned")
-
-    finally:
-        if cam is not None:
-            bpy.data.objects.remove(cam, do_unlink=True)
-        if track_empty is not None:
-            bpy.data.objects.remove(track_empty, do_unlink=True)
-        if temp_world is not None:
-            bpy.data.worlds.remove(temp_world)
-        for o, hidden in hidden_objects:
-            o.hide_render, o.hide_viewport = False, hidden
-
-        scene.render.engine = orig_settings["engine"]
-        scene.render.resolution_x, scene.render.resolution_y = orig_settings["res_x"], orig_settings["res_y"]
-        scene.render.resolution_percentage = orig_settings["percentage"]
-        scene.render.image_settings.file_format = orig_settings["format"]
-        scene.render.filepath, scene.camera = orig_settings["filepath"], orig_settings["camera"]
-        scene.render.film_transparent, scene.world = orig_settings["transparent"], orig_settings["world"]
-        for key, value in orig_settings["passes"].items():
-            setattr(scene.render, key, value)
-
-        if eevee:
-            if hasattr(eevee, "use_raytracing"): eevee.use_raytracing = orig_settings["raytracing"]
-            if hasattr(eevee, "use_gtao"): eevee.use_gtao = orig_settings["gtao"]
-            if hasattr(eevee, "render_samples"):
-                eevee.render_samples = orig_settings["samples"]
-            elif hasattr(eevee, "taa_render_samples"):
-                eevee.taa_render_samples = orig_settings["samples"]
-
-
 class WM_OT_megascan_batch_processor(bpy.types.Operator):
     bl_idname = "wm.megascan_batch_processor"
     bl_label = "Batch Process Megascans"
     bl_description = "Clear the working scene and build the asset library. Use a dedicated Blender session"
 
+    _studio = None
     _timer = None
     jobs = []
     current_index = 0
@@ -267,6 +164,7 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
             self.report({'ERROR'}, scene.megascan_status)
             return {'CANCELLED'}
 
+        self.close_studio()
         self.current_index += 1
         scene.megascan_progress = int(self.current_index / len(self.jobs) * 100)
         self.processing_state = 'START_ARCHIVE'
@@ -304,7 +202,7 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
                 rejected = self._rejected
                 archive_name = job.get('archive_names', {}).get(root)
                 self._task_queue.extend(discovery.discover(
-                    root, self._lod, self.warn, self.reject_asset, archive_name))
+                    root, self._lod, self.reject_asset, archive_name))
                 if len(self._task_queue) == count and rejected == self._rejected:
                     self.reject_asset(f'{root.name}: no recognized assets')
             if not self._task_queue:
@@ -313,6 +211,12 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
             self._materials = {}
             self._needs_save = True
             clear_scene_data()
+            start = time.perf_counter()
+            try:
+                self._studio = thumbnails.Studio(any(t.kind == 'surface' for t in self._task_queue))
+            except Exception as exc:
+                self.warn(f'Using automatic previews for this package ({exc})')
+            self._preview_time += time.perf_counter() - start
             self.grid_x, self.grid_y = 0, 0
             self.processing_state = 'PROCESS_QUEUE'
 
@@ -321,7 +225,10 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
                 task = self._task_queue.popleft()
                 scene.megascan_status = f"[{job['name']}] {task.name}"
                 self.import_asset(task, job['type'] == 'FAB')
-            elif not self._assets:
+                return False
+            # The library is saved as a complete Blender file.
+            self.close_studio()
+            if not self._assets:
                 self._needs_save = False
                 raise launcher.Skip('no usable assets, existing output left untouched')
             else:
@@ -378,7 +285,7 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
             raise ValueError(f'{task.name}: missing base color')
         key = (task.kind, tuple(sorted(maps.items())))
         if key not in self._materials:
-            result = materials.build(task, maps, self.warn)
+            result = materials.build(task, maps)
             if self.jobs[self.current_index]['storage'] == 'PACKED':
                 for node in result[0].node_tree.nodes:
                     if node.type == 'TEX_IMAGE' and node.image and not node.image.packed_file:
@@ -398,8 +305,11 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
         path = Path(self._thumbs.name) / f'{category}_{uuid.uuid4().hex}.png'
         bpy.context.view_layer.update()
         start = time.perf_counter()
+        if self._studio is None:
+            asset.asset_generate_preview()
+            return
         try:
-            render_custom_thumbnail(asset, target, str(path), is_material=category != 'Meshes')
+            self._studio.render(asset, target, category, task.kind == 'plant', path)
         except Exception as exc:
             self.warn(f'{asset.name}: automatic preview fallback ({exc})')
             asset.asset_generate_preview()
@@ -624,7 +534,15 @@ class WM_OT_megascan_batch_processor(bpy.types.Operator):
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
+    def close_studio(self):
+        if self._studio is not None:
+            start = time.perf_counter()
+            self._studio.close()
+            self._studio = None
+            self._preview_time += time.perf_counter() - start
+
     def cleanup(self, scene):
+        self.close_studio()
         self._thumbs.cleanup()
         if self._timer:
             bpy.context.window_manager.event_timer_remove(self._timer)

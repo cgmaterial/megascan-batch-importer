@@ -124,7 +124,7 @@ def calibration(meta, path):
                 meters = float(scale) * unit
                 if height > 0 and abs(meters - height) < height * .15:
                     return meters, float(bias)
-    return 0.0, float(bias or 0)
+    return 0.01, 0.5
 
 
 def inventory(folder, paths):
@@ -186,7 +186,7 @@ def candidate(folder, paths, read_metadata):
     return 'TEXTURES' if surface else None
 
 
-def discover(folder, lod, warn, reject, archive_name=None):
+def discover(folder, lod, reject, archive_name=None):
     paths = (p for p in sorted(folder.rglob('*')) if p.is_file())
     for root, files, _, blocked, has_meta in inventory(folder, paths):
         try:
@@ -196,12 +196,12 @@ def discover(folder, lod, warn, reject, archive_name=None):
             # A fresh retry directory may have a unique suffix. Keep that out
             # of fallback names and asset identifiers.
             fallback = archive_name if root == folder and archive_name else root.name
-            yield from discover_member(root, files, lod, warn, reject, fallback)
+            yield from discover_member(root, files, lod, reject, fallback)
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             reject(f'{root.name}: {exc}')
 
 
-def discover_member(root, files, lod, warn, reject, fallback):
+def discover_member(root, files, lod, reject, fallback):
     models = [p for p in files if p.suffix.lower() == '.fbx' and 'billboard' not in p.stem.lower()]
     sets = textures(files)
     if not sets and not models:
@@ -234,11 +234,11 @@ def discover_member(root, files, lod, warn, reject, fallback):
             if 'color' not in maps:
                 reject(f'{name}: missing base color for {key}')
                 continue
-            decal = kind == 'decal' or (not kind and 'decal' in (data.get('tags') or []))
+            decal = kind == 'decal' or (
+                not kind and ('alpha' in maps or 'decal' in (data.get('tags') or []))
+            )
             if decal and 'alpha' not in maps:
                 reject(f'{name}: missing decal opacity')
                 continue
-            if not kind and not decal and 'alpha' in maps:
-                warn(f'{name}: uncertain asset type, kept as a masked material')
             label = name if len(sets) == 1 else f'{name} {key}'
             yield Task(label, uid, 'decal' if decal else 'surface', data, {key: maps})
